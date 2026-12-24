@@ -10,6 +10,14 @@ export interface ChapterMeta {
   weightage: string;
 }
 
+export interface BackendChapterOut {
+  id: number;
+  name: string;
+  book_id: number;
+  grade: number | null;
+  subject: string | null;
+}
+
 export interface DiagnosticQuestion {
   id: string;
   grade: GradeLevel;

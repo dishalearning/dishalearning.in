@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { CheckSquare, ExternalLink, MapPin, Phone, Target, Zap } from 'lucide-react';
-import { fetchChaptersFor } from '@/lib/api';
+import { fetchChaptersFor, getCachedChaptersFor } from '@/lib/api';
 import type { ChapterMeta, CoreSubject, GradeLevel, SubjectSelection } from '@/lib/types';
 
 interface LandingSectionsProps {
@@ -37,12 +37,24 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
     grade: 10,
     subject: 'Mathematics',
   });
-  const [chapters, setChapters] = useState<ChapterMeta[]>([]);
-  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [chapters, setChapters] = useState<ChapterMeta[]>(
+    () => getCachedChaptersFor(sylTab.grade, sylTab.subject) ?? []
+  );
+  const [chaptersLoading, setChaptersLoading] = useState(
+    () => getCachedChaptersFor(sylTab.grade, sylTab.subject) === null
+  );
   const [chaptersError, setChaptersError] = useState('');
   const [mapLoaded, setMapLoaded] = useState(false);
 
   useEffect(() => {
+    const cached = getCachedChaptersFor(sylTab.grade, sylTab.subject);
+    if (cached !== null) {
+      setChapters(cached);
+      setChaptersLoading(false);
+      setChaptersError('');
+      return;
+    }
+
     let cancelled = false;
     setChaptersLoading(true);
     setChaptersError('');
@@ -230,7 +242,7 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
         <div className="reviews-grid">
           <div className="panel pad rating-summary-card">
             <div className="rating-big">4.8 ★</div>
-            <div className="rating-meta">Average Google Rating across 36+ reviews</div>
+            <div className="rating-meta">Average Google Rating</div>
             <div className="rating-stat">
               <strong>86%</strong> five-star parent &amp; student ratings
             </div>

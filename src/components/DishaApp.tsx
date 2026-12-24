@@ -9,10 +9,13 @@ import {
   getCurrentUserProfile,
   getTestAttempt,
   hasAuthToken,
+  hydrateChaptersCache,
+  preloadChapters,
   submitDiagnosticTest,
   verifyLeadOtp,
 } from '@/lib/api';
 import type {
+  BackendChapterOut,
   DiagnosticReportResponse,
   GeneratedTestResponse,
   GradeLevel,
@@ -39,7 +42,12 @@ function readUtmParams(): Record<string, string> {
   return utm;
 }
 
-export function DishaApp() {
+interface DishaAppProps {
+  initialChapters?: BackendChapterOut[];
+}
+
+export function DishaApp({ initialChapters = [] }: DishaAppProps) {
+  hydrateChaptersCache(initialChapters);
   const [view, setView] = useState<ActiveView>('landing');
 
   const [grade, setGrade] = useState<GradeLevel>(10);
@@ -69,6 +77,7 @@ export function DishaApp() {
   const [report, setReport] = useState<DiagnosticReportResponse | null>(null);
 
   useEffect(() => {
+    void preloadChapters().catch(() => {});
     if (hasAuthToken()) {
       getCurrentUserProfile()
         .then((profile) => setLoggedInUser(profile))
@@ -311,7 +320,7 @@ export function DishaApp() {
       {/* Announcement Ribbon */}
       {view === 'landing' && (
         <div className="promo-ribbon">
-          <span className="promo-pill">CBSE Tricity</span>
+          <span className="promo-pill">Class 9 &amp; 10</span>
           <span>
             Free Maths &amp; Science MCQ Checkup for Class 9th &amp; 10th · Small-Batch Offline Classes in Sector 46/C, Chandigarh
           </span>
@@ -428,7 +437,7 @@ export function DishaApp() {
                   <div className="trust-grid" aria-label="Disha Learning credibility">
                     <div className="trust-card gold">
                       <strong>4.8 ★ Google</strong>
-                      <span>36+ Tricity Parent Reviews</span>
+                      <span>Tricity Parent Reviews</span>
                     </div>
                     <div className="trust-card">
                       <strong>17 Years</strong>
@@ -532,8 +541,6 @@ export function DishaApp() {
               </p>
               <div className="foot-rating-pill">
                 <span>★ 4.8 / 5 Google Rating</span>
-                <span>·</span>
-                <span>36+ Tricity Reviews</span>
               </div>
             </div>
 

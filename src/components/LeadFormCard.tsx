@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { fetchChaptersFor, normalizeIndianPhone } from '@/lib/api';
+import {
+  fetchChaptersFor,
+  getCachedChaptersFor,
+  normalizeIndianPhone,
+} from '@/lib/api';
 import type { ChapterMeta, GradeLevel, SubjectSelection } from '@/lib/types';
 
 interface LeadFormCardProps {
@@ -35,8 +39,12 @@ export function LeadFormCard({
   const [name, setName] = useState(initialName);
   const [phone, setPhone] = useState(initialPhone);
   const [selectedChapters, setSelectedChapters] = useState<number[]>([]);
-  const [availableChapters, setAvailableChapters] = useState<ChapterMeta[]>([]);
-  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [availableChapters, setAvailableChapters] = useState<ChapterMeta[]>(
+    () => getCachedChaptersFor(grade, subject) ?? []
+  );
+  const [chaptersLoading, setChaptersLoading] = useState(
+    () => getCachedChaptersFor(grade, subject) === null
+  );
   const [chaptersError, setChaptersError] = useState('');
   const [error, setError] = useState('');
 
@@ -49,6 +57,14 @@ export function LeadFormCard({
   }, [initialPhone]);
 
   useEffect(() => {
+    const cached = getCachedChaptersFor(grade, subject);
+    if (cached !== null) {
+      setAvailableChapters(cached);
+      setChaptersLoading(false);
+      setChaptersError('');
+      return;
+    }
+
     let cancelled = false;
     setChaptersLoading(true);
     setChaptersError('');
@@ -268,10 +284,6 @@ export function LeadFormCard({
             <span>{busy ? 'Preparing Your Test…' : 'Start Free Test'}</span>
             <ArrowRight size={18} aria-hidden="true" />
           </button>
-
-          <p className="lead-reassure">
-            Quick tap-only CBSE MCQs · Zero spam, only helpful study guidance
-          </p>
         </form>
       </div>
     </section>

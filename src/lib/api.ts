@@ -1,6 +1,7 @@
 import { repairBrokenLatexControlChars } from './markdown';
 import { QUESTION_BANK, SYLLABUS_DATA } from './mock-data';
 import type {
+  BackendChapterOut,
   CallbackRequestPayload,
   CallbackResponse,
   ChapterMeta,
@@ -74,14 +75,6 @@ interface BackendLoginResponse {
   token_type: string;
   expires_in: number;
   user: UserProfile;
-}
-
-interface BackendChapterOut {
-  id: number;
-  name: string;
-  book_id: number;
-  grade: number | null;
-  subject: string | null;
 }
 
 interface BackendTestQuestionOut {
@@ -533,20 +526,66 @@ export function getChaptersFor(grade: GradeLevel, subject: SubjectSelection): Ch
   return g[subject];
 }
 
+let allChaptersCache: BackendChapterOut[] | null = null;
+let allChaptersPromise: Promise<BackendChapterOut[]> | null = null;
+
+export function hydrateChaptersCache(rows: BackendChapterOut[]): void {
+  if (rows.length > 0 && allChaptersCache === null) {
+    allChaptersCache = rows;
+  }
+}
+
+function filterChaptersFromRows(
+  rows: BackendChapterOut[],
+  grade: GradeLevel,
+  subject: SubjectSelection
+): ChapterMeta[] {
+  return rows
+    .filter((ch) => {
+      if (ch.grade !== grade) return false;
+      const subj = (ch.subject || '').toLowerCase();
+      if (subject === 'Mathematics') return subj.includes('math');
+      if (subject === 'Science') return subj.includes('sci');
+      return subj.includes('math') || subj.includes('sci');
+    })
+    .map((ch) => ({
+      id: ch.id,
+      name: ch.name,
+      weightage: ch.subject || 'Board Syllabus',
+    }));
+}
+
+export async function preloadChapters(): Promise<void> {
+  if (API_CONFIG.useMock || allChaptersCache !== null) return;
+  if (!allChaptersPromise) {
+    allChaptersPromise = apiRequest<BackendChapterOut[]>(API_CONFIG.endpoints.chapters)
+      .then((rows) => {
+        allChaptersCache = rows;
+        return rows;
+      })
+      .finally(() => {
+        allChaptersPromise = null;
+      });
+  }
+  await allChaptersPromise;
+}
+
+export function getCachedChaptersFor(
+  grade: GradeLevel,
+  subject: SubjectSelection
+): ChapterMeta[] | null {
+  if (API_CONFIG.useMock) return getChaptersFor(grade, subject);
+  if (allChaptersCache === null) return null;
+  return filterChaptersFromRows(allChaptersCache, grade, subject);
+}
+
 export async function fetchChaptersFor(
   grade: GradeLevel,
   subject: SubjectSelection
 ): Promise<ChapterMeta[]> {
   if (!API_CONFIG.useMock) {
-    const qs = buildQueryString({ grade, subject });
-    const rows = await apiRequest<BackendChapterOut[]>(
-      `${API_CONFIG.endpoints.chapters}${qs}`
-    );
-    return rows.map((ch) => ({
-      id: ch.id,
-      name: ch.name,
-      weightage: ch.subject || 'Board Syllabus',
-    }));
+    await preloadChapters();
+    return filterChaptersFromRows(allChaptersCache || [], grade, subject);
   }
   return getChaptersFor(grade, subject);
 }
