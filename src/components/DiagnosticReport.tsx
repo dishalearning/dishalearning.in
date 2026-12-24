@@ -1,25 +1,26 @@
 'use client';
 
-import { useState } from 'react';
-import { PhoneCall, RotateCcw } from 'lucide-react';
-import { requestFacultyCallback } from '@/lib/api';
+import { MessageCircle, PhoneCall, RotateCcw } from 'lucide-react';
 import type { DiagnosticReportResponse, GradeLevel, TopicDiagnosis } from '@/lib/types';
+import { RichContent } from './RichContent';
 
 interface DiagnosticReportProps {
   grading: boolean;
   gradingStep: number;
+  error?: string;
   studentName: string;
   studentPhone: string;
   userId: string;
   grade: GradeLevel;
   report: DiagnosticReportResponse | null;
+  onBackToTest?: () => void;
   onRetake: () => void;
 }
 
 const GRADING_STEPS = [
-  'Checking MCQ accuracy across chapters',
-  'Grading spoken / typed long answers against CBSE rubric',
-  'Mapping strong & weak syllabus topics',
+  'Checking MCQ answers across chapters',
+  'Measuring topic-by-topic accuracy',
+  'Mapping strong & weak CBSE chapters',
   'Building personalized practice roadmap',
 ];
 
@@ -51,16 +52,15 @@ function TopicList({
 export function DiagnosticReport({
   grading,
   gradingStep,
+  error,
   studentName,
   studentPhone,
   userId,
   grade,
   report,
+  onBackToTest,
   onRetake,
 }: DiagnosticReportProps) {
-  const [callbackBusy, setCallbackBusy] = useState(false);
-  const [callbackResult, setCallbackResult] = useState('');
-
   if (grading) {
     const pct = Math.min(100, Math.round(((gradingStep + 1) / GRADING_STEPS.length) * 100));
     return (
@@ -99,35 +99,37 @@ export function DiagnosticReport({
     );
   }
 
+  if (error) {
+    return (
+      <section className="report-wrap" aria-label="Test Submission Error">
+        <div className="panel pad col">
+          <h2 className="panel-heading">Unable to submit test</h2>
+          <div className="alert-error" role="alert">
+            {error}
+          </div>
+          <div className="actions">
+            {onBackToTest && (
+              <button type="button" className="btn primary" onClick={onBackToTest}>
+                Back to Test
+              </button>
+            )}
+            <button type="button" className="btn" onClick={onRetake}>
+              Back to Setup
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   if (!report) return null;
 
   const weakNames = report.weakTopics.map((t) => t.chapter);
   const whatsappText = encodeURIComponent(
-    `Hi Disha Learning! I am ${studentName} (Class ${grade}). I scored ${report.readinessPct}% (${report.earnedMarks}/${report.totalMarks}) on the AI Diagnostic Test. My weak topics: ${
+    `Hi Disha Learning! We completed the Class ${grade} CBSE diagnostic checkup for ${studentName} (${report.readinessPct}%, ${report.earnedMarks}/${report.totalMarks}). Weak chapters: ${
       weakNames.length > 0 ? weakNames.join(', ') : 'Needs board step-marking polish'
-    }. Please share my practice sheet.`
+    }. We’d like to discuss your small-batch offline classes in Sector 46/C.`
   );
-
-  const handleBookCallback = async () => {
-    setCallbackBusy(true);
-    try {
-      const res = await requestFacultyCallback({
-        userId,
-        name: studentName,
-        mobileNumber: studentPhone,
-        grade,
-        weakTopics: weakNames,
-        preferredSlot: 'Next available (1 PM - 8 PM)',
-      });
-      setCallbackResult(`Ref ${res.referenceId}: ${res.message}`);
-    } catch (err) {
-      setCallbackResult(
-        err instanceof Error ? err.message : 'Unable to book callback right now.'
-      );
-    } finally {
-      setCallbackBusy(false);
-    }
-  };
 
   return (
     <section className="report-wrap" aria-label="AI Diagnostic Report">
@@ -137,7 +139,7 @@ export function DiagnosticReport({
           <span className="panel-badge">Class {grade} Board Diagnostic</span>
           <h1 className="report-title">{studentName}’s Board Readiness Report</h1>
           <p className="report-sub">
-            Based on your MCQ accuracy &amp; spoken/written explanation depth.
+            Based on your chapter-by-chapter MCQ accuracy and concept coverage.
           </p>
         </div>
         <div className="score-box">
@@ -192,42 +194,33 @@ export function DiagnosticReport({
         </div>
       </section>
 
-      {/* Lead Conversion Panel */}
-      <section className="panel pad cta-counsel-panel" aria-label="Book Free Faculty Review">
+      {/* Offline Classes Conversion Panel */}
+      <section className="panel pad cta-counsel-panel" aria-label="Get Help">
         <div>
           <h2 className="panel-heading">
-            Get a free 15-min weak-topic walkthrough with Disha Faculty
+            Want our Sector 46/C teachers to review this report with you?
           </h2>
           <p className="loading-sub">
-            Our Sector 46/C Chandigarh Maths &amp; Science teachers will review your report (sent
-            for +91 {studentPhone}) and share a focused NCERT + PYQ sheet.
+            Visit Disha Learning (#3449, Sector 46/C, Chandigarh) or message us on WhatsApp for a
+            free 1-on-1 report walkthrough and details on our small-batch, reasonably priced CBSE
+            offline classes.
           </p>
         </div>
 
-        {callbackResult && (
-          <div className="notice-success" role="status">
-            {callbackResult}
-          </div>
-        )}
-
         <div className="cta-counsel-actions">
-          <button
-            type="button"
-            className="btn primary"
-            disabled={callbackBusy || Boolean(callbackResult)}
-            onClick={handleBookCallback}
-          >
-            <PhoneCall size={16} aria-hidden="true" />
-            <span>{callbackResult ? 'Review Booked ✓' : callbackBusy ? 'Booking…' : 'Book Free Doubt Review'}</span>
-          </button>
-
           <a
             href={`https://wa.me/919779103449?text=${whatsappText}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn"
+            className="btn primary"
           >
-            Send Report on WhatsApp
+            <MessageCircle size={16} aria-hidden="true" />
+            <span>Discuss Report &amp; Batches on WhatsApp</span>
+          </a>
+
+          <a href="tel:+919779103449" className="btn">
+            <PhoneCall size={16} aria-hidden="true" />
+            <span>Call +91 9779103449</span>
           </a>
 
           <button type="button" className="btn" onClick={onRetake}>
@@ -237,11 +230,11 @@ export function DiagnosticReport({
         </div>
       </section>
 
-      {/* Question-by-Question AI Feedback */}
+      {/* Question-by-Question Review */}
       <details className="panel panel-collapsible" open>
         <summary className="panel-toggle">
           <span className="panel-toggle-title">
-            <span className="panel-heading">Question-by-Question AI Feedback</span>
+            <span className="panel-heading">Question-by-Question Review</span>
             <span className="count-label">{report.questionReviews.length} questions</span>
           </span>
           <span className="panel-chevron" aria-hidden="true">
@@ -269,10 +262,11 @@ export function DiagnosticReport({
                 </span>
               </div>
 
-              <strong>{rev.prompt}</strong>
+              <RichContent content={rev.prompt} className="q-review-prompt" />
 
               <div className="answer-box">
-                <strong>Your Answer ({rev.inputMode}):</strong> {rev.studentAnswer}
+                <strong>Your Answer ({rev.inputMode}):</strong>{' '}
+                <RichContent content={rev.studentAnswer} inline />
               </div>
 
               {rev.type === 'long_answer' &&
@@ -292,10 +286,16 @@ export function DiagnosticReport({
                 )}
 
               <div className="answer-box">
-                <strong>Model Board Answer:</strong>
-                {'\n'}
-                {rev.correctAnswer}
-                {rev.explanation ? `\n\nAI Note: ${rev.explanation}` : ''}
+                <strong>
+                  {rev.type === 'mcq' ? 'Correct Answer:' : 'Model Board Answer:'}
+                </strong>
+                <RichContent content={rev.correctAnswer} />
+                {rev.explanation && (
+                  <>
+                    <strong>AI Note:</strong>
+                    <RichContent content={rev.explanation} />
+                  </>
+                )}
               </div>
             </article>
           ))}

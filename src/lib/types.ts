@@ -1,6 +1,6 @@
 export type GradeLevel = 9 | 10;
-export type SubjectSelection = 'Mathematics' | 'Science' | 'Both';
 export type CoreSubject = 'Mathematics' | 'Science';
+export type SubjectSelection = CoreSubject;
 export type QuestionType = 'mcq' | 'long_answer';
 export type DifficultyLevel = 'easy' | 'medium' | 'hard';
 
@@ -56,6 +56,7 @@ export interface TestGenerationPayload {
   difficulty: DifficultyLevel[];
   type: QuestionType[];
   chapters: number[];
+  total_questions?: number;
 }
 
 export interface GeneratedTestResponse {
@@ -131,3 +132,71 @@ export interface CallbackResponse {
   referenceId: string;
   message: string;
 }
+
+export type TestAttemptStatus = 'in_progress' | 'submitted' | 'graded';
+
+export interface LeadRecord {
+  id: number;
+  mobile_number: string;
+  name: string;
+  grade: number;
+  interested_subjects: string[];
+  is_verified: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserProfile {
+  id: number;
+  lead_id: number;
+  free_test_attempts: number;
+  strengths: string[];
+  weaknesses: string[];
+  lead: LeadRecord | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserStrengthsPayload {
+  strengths: string[];
+  weaknesses: string[];
+}
+
+export interface TopicPerformance {
+  chapter_id: number | null;
+  topic: string;
+  question_count: number;
+  earned_score: number;
+  max_score: number;
+  accuracy: number;
+  status: 'strong' | 'average' | 'weak';
+}
+
+export interface UserPerformanceResponse {
+  strengths: string[];
+  weaknesses: string[];
+  topics: TopicPerformance[];
+}
+
+export interface TestAttemptSummary {
+  id: number;
+  user_id: number;
+  grade: number;
+  subject: string;
+  chapter_ids: number[];
+  status: TestAttemptStatus;
+  score: number | null;
+  max_score: number | null;
+  started_at: string;
+  submitted_at: string | null;
+}
+
+export type TestAttemptDetail =
+  | {
+      status: 'in_progress';
+      test: GeneratedTestResponse;
+    }
+  | {
+      status: 'submitted' | 'graded';
+      report: DiagnosticReportResponse;
+    };

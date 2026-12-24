@@ -1,3 +1,4 @@
+import { repairBrokenLatexControlChars } from './markdown';
 import { QUESTION_BANK, SYLLABUS_DATA } from './mock-data';
 import type {
   CallbackRequestPayload,
@@ -6,50 +7,518 @@ import type {
   CoreSubject,
   DiagnosticQuestion,
   DiagnosticReportResponse,
+  DifficultyLevel,
   GeneratedTestResponse,
   GradeLevel,
+  LeadRecord,
   LeadUserPayload,
   LeadUserResponse,
   QuestionReviewItem,
   StudentAnswerPayload,
   SubjectSelection,
+  TestAttemptDetail,
+  TestAttemptStatus,
+  TestAttemptSummary,
   TestGenerationPayload,
   TopicDiagnosis,
+  UserPerformanceResponse,
+  UserProfile,
+  UserStrengthsPayload,
 } from './types';
 
 /**
- * API Scaffolding Configuration
+ * API Configuration
  * ---------------------------------------------------------------------------
- * Set `useMock: false` and `NEXT_PUBLIC_API_BASE_URL` when quiz-engine is live.
+ * Set `NEXT_PUBLIC_USE_MOCK=true` to fall back to local mock data.
  */
 export const API_CONFIG = {
-  baseUrl: process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.dishalearning.in',
-  useMock: true,
-  requireOtp: false,
+  baseUrl: process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000',
+  useMock: process.env.NEXT_PUBLIC_USE_MOCK === 'true',
+  requireOtp: true,
   endpoints: {
-    createUser: '/users',
-    verifyOtp: '/users/verify-otp',
+    health: '/health',
+    createUser: '/users/create',
+    sendOtp: '/users/sendOtp',
+    login: '/users/login',
+    userProfile: '/users/me',
+    userStrengths: '/users/me/strengths',
+    userPerformance: '/users/me/performance',
+    chapters: '/chapters',
     generateTest: '/tests/generate',
-    submitTest: '/tests/submit',
+    testHistory: '/tests/history',
+    testAttempt: (attemptId: string | number) => `/tests/${attemptId}`,
+    submitTest: (attemptId: string | number) => `/tests/${attemptId}/submit`,
+    allLeads: '/leads/all',
     requestCallback: '/leads/callback',
   },
 };
+
+const TOKEN_STORAGE_KEY = 'disha_access_token_v1';
+const LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+interface GlobalResponse<T> {
+  success: boolean;
+  data: T | null;
+  error: unknown;
+  trace_id: string | null;
+}
+
+interface BackendUserCreationResponse {
+  lead_id: number;
+  mobile_number: string;
+  message: string;
+}
+
+interface BackendLoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: UserProfile;
+}
+
+interface BackendChapterOut {
+  id: number;
+  name: string;
+  book_id: number;
+  grade: number | null;
+  subject: string | null;
+}
+
+interface BackendTestQuestionOut {
+  id: number;
+  position: number;
+  chapter_id: number | null;
+  difficulty: DifficultyLevel;
+  type: 'mcq' | 'short_answer' | 'long_answer';
+  topic: string | null;
+  question: string;
+  max_score: number;
+}
+
+interface BackendTestQuestionResultOut extends BackendTestQuestionOut {
+  correct_answer: string;
+  user_answer: string | null;
+  is_correct: boolean | null;
+  awarded_score: number | null;
+  feedback: string | null;
+}
+
+interface BackendTestAttemptOut {
+  id: number;
+  user_id: number;
+  grade: number;
+  subject: string;
+  chapter_ids: number[];
+  status: 'in_progress' | 'submitted' | 'graded';
+  started_at: string;
+  questions: BackendTestQuestionOut[];
+}
+
+interface BackendTestAttemptResultOut extends TestAttemptSummary {
+  questions: BackendTestQuestionResultOut[];
+}
+
+class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function postJson<TResponse>(path: string, payload: unknown): Promise<TResponse> {
+function getAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setAuthToken(token: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasAuthToken(): boolean {
+  return Boolean(getAuthToken());
+}
+
+export function clearAuthToken(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function extractErrorMessage(raw: string, status: number): string {
+  if (!raw) return `Request failed (${status})`;
+  try {
+    const parsed = JSON.parse(raw) as {
+      detail?: string | Array<{ msg?: string }>;
+      error?: string;
+    };
+    if (typeof parsed.detail === 'string') return parsed.detail;
+    if (Array.isArray(parsed.detail) && parsed.detail[0]?.msg) {
+      return parsed.detail[0].msg;
+    }
+    if (typeof parsed.error === 'string') return parsed.error;
+  } catch {
+    // fall back to raw text
+  }
+  return raw;
+}
+
+async function apiRequest<TData>(
+  path: string,
+  options: { method?: 'GET' | 'POST' | 'PUT'; body?: unknown } = {}
+): Promise<TData> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const res = await fetch(`${API_CONFIG.baseUrl}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    method: options.method || 'GET',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
+
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(errText || `Request failed (${res.status})`);
+    throw new ApiError(extractErrorMessage(errText, res.status), res.status);
   }
-  return res.json() as Promise<TResponse>;
+
+  const envelope = (await res.json()) as GlobalResponse<TData>;
+  if (!envelope.success || envelope.data === null) {
+    throw new ApiError(
+      typeof envelope.error === 'string' ? envelope.error : 'Unexpected API response',
+      res.status
+    );
+  }
+  return envelope.data;
+}
+
+function parseMcqPromptAndOptions(rawQuestion: string): {
+  prompt: string;
+  options?: string[];
+} {
+  const repaired = repairBrokenLatexControlChars(rawQuestion).trim();
+  const lines = repaired.split(/\r?\n/);
+  const stemLines: string[] = [];
+  const optionList: string[] = [];
+  const optionByLetter: Partial<Record<(typeof LETTERS)[number], string>> = {};
+  let lastLetter: (typeof LETTERS)[number] | null = null;
+  const optionRe = /^[\(\[]?([A-Da-d])[\)\.\:]\s+(.+)$/;
+
+  for (const line of lines) {
+    const optMatch = line.match(optionRe);
+    if (optMatch) {
+      const letter = optMatch[1].toUpperCase() as (typeof LETTERS)[number];
+      const text = optMatch[2].trim();
+      lastLetter = letter;
+      optionList.push(text);
+      optionByLetter[letter] = text;
+    } else if (lastLetter !== null && line.trim()) {
+      const updated = `${optionByLetter[lastLetter]}\n${line.trim()}`;
+      optionByLetter[lastLetter] = updated;
+      optionList[optionList.length - 1] = updated;
+    } else if (lastLetter === null) {
+      stemLines.push(line);
+    }
+  }
+
+  const orderedByLetter = LETTERS.map((l) => optionByLetter[l]);
+  if (orderedByLetter.every((opt): opt is string => Boolean(opt))) {
+    return {
+      prompt: stemLines.join('\n').trim() || repaired,
+      options: orderedByLetter,
+    };
+  }
+
+  if (optionList.length === 4) {
+    return {
+      prompt: stemLines.join('\n').trim() || repaired,
+      options: optionList,
+    };
+  }
+  return { prompt: repaired };
+}
+
+function toCoreSubject(subjectLabel: string): CoreSubject {
+  return subjectLabel.toLowerCase().includes('sci') ? 'Science' : 'Mathematics';
+}
+
+function toSubjectSelection(subjectLabel: string): SubjectSelection {
+  return toCoreSubject(subjectLabel);
+}
+
+function mapAttemptToGeneratedTest(
+  attempt: BackendTestAttemptOut,
+  subjectOverride?: SubjectSelection
+): GeneratedTestResponse {
+  const questions: DiagnosticQuestion[] = attempt.questions.map((q) => {
+    const parsed =
+      q.type === 'mcq'
+        ? parseMcqPromptAndOptions(q.question)
+        : { prompt: q.question };
+    return {
+      id: String(q.id),
+      grade: attempt.grade === 9 ? 9 : 10,
+      subject: toCoreSubject(attempt.subject),
+      chapterId: q.chapter_id ?? 0,
+      chapter: q.topic || (q.chapter_id ? `Chapter ${q.chapter_id}` : attempt.subject),
+      type: q.type === 'mcq' ? 'mcq' : 'long_answer',
+      difficulty: q.difficulty,
+      marks: q.max_score,
+      prompt: parsed.prompt,
+      options: parsed.options,
+    };
+  });
+
+  return {
+    testId: String(attempt.id),
+    grade: attempt.grade === 9 ? 9 : 10,
+    subject: subjectOverride || toSubjectSelection(attempt.subject),
+    estimatedMinutes: Math.max(5, Math.round(questions.length * 1.2)),
+    questions,
+  };
+}
+
+function buildDiagnosticReport(
+  result: BackendTestAttemptResultOut,
+  performance: UserPerformanceResponse | null,
+  answers: StudentAnswerPayload[] = []
+): DiagnosticReportResponse {
+  const answerMetaById = new Map(answers.map((item) => [item.questionId, item]));
+
+  const questionReviews: QuestionReviewItem[] = result.questions.map((q) => {
+    const meta = answerMetaById.get(String(q.id));
+    const parsed =
+      q.type === 'mcq'
+        ? parseMcqPromptAndOptions(q.question)
+        : { prompt: q.question };
+    const earned = q.awarded_score ?? 0;
+    const reviewStatus: QuestionReviewItem['status'] =
+      q.is_correct === true ? 'strong' : 'weak';
+
+    const rawFeedback = q.feedback || '';
+    const isRedundantMcqFeedback =
+      q.type === 'mcq' &&
+      (rawFeedback === 'Correct' ||
+        rawFeedback === 'Unanswered' ||
+        rawFeedback.startsWith('Incorrect. Correct answer:'));
+
+    return {
+      questionId: String(q.id),
+      chapter: q.topic || (q.chapter_id ? `Chapter ${q.chapter_id}` : result.subject),
+      subject: toCoreSubject(result.subject),
+      type: q.type === 'mcq' ? 'mcq' : 'long_answer',
+      prompt: parsed.prompt,
+      marks: q.max_score,
+      earnedMarks: earned,
+      status: reviewStatus,
+      inputMode: meta?.inputMode || (q.type === 'mcq' ? 'tap' : 'typed'),
+      studentAnswer: q.user_answer || 'Skipped',
+      correctAnswer: q.correct_answer,
+      explanation: isRedundantMcqFeedback ? '' : rawFeedback,
+      matchedKeywords: [],
+      missingKeywords: [],
+    };
+  });
+
+  const strongTopics: TopicDiagnosis[] = [];
+  const attentionTopics: TopicDiagnosis[] = [];
+  const weakTopics: TopicDiagnosis[] = [];
+
+  if (performance) {
+    for (const topic of performance.topics) {
+      const accuracyPct = Math.round(topic.accuracy * 100);
+      const item: TopicDiagnosis = {
+        chapter: topic.topic,
+        subject: toCoreSubject(result.subject),
+        accuracyPct,
+        practiceTip: `${topic.earned_score} / ${topic.max_score} marks across ${topic.question_count} questions.`,
+      };
+      if (topic.status === 'strong') strongTopics.push(item);
+      else if (topic.status === 'average') attentionTopics.push(item);
+      else weakTopics.push(item);
+    }
+  }
+
+  const totalMarks =
+    result.max_score ?? result.questions.reduce((sum, q) => sum + q.max_score, 0);
+  const earnedMarks =
+    result.score ?? result.questions.reduce((sum, q) => sum + (q.awarded_score ?? 0), 0);
+  const readinessPct = totalMarks > 0 ? Math.round((earnedMarks / totalMarks) * 100) : 0;
+
+  return {
+    testId: String(result.id),
+    readinessPct,
+    earnedMarks,
+    totalMarks,
+    strongTopics,
+    attentionTopics,
+    weakTopics,
+    questionReviews,
+    recommendedPlan: [
+      ...(weakTopics.length > 0
+        ? [
+            {
+              priority: 'Priority 1 · Fix First',
+              title: `Rebuild fundamentals in ${weakTopics.map((w) => w.chapter).join(', ')}`,
+              action: weakTopics[0].practiceTip,
+            },
+          ]
+        : []),
+      ...(attentionTopics.length > 0
+        ? [
+            {
+              priority: 'Priority 2 · Quick Marks',
+              title: `Tighten accuracy in ${attentionTopics.map((a) => a.chapter).join(', ')}`,
+              action: attentionTopics[0].practiceTip,
+            },
+          ]
+        : []),
+      {
+        priority: 'Board Habit',
+        title: 'Practice timed chapter sets with Disha Faculty',
+        action:
+          'Review incorrect answers above and re-attempt weak chapters to push accuracy above 70%.',
+      },
+    ],
+  };
+}
+
+function buildQueryString(params: Record<string, string | number | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) sp.set(k, String(v));
+  }
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export async function checkHealth(): Promise<{ status: string }> {
+  if (!API_CONFIG.useMock) {
+    return apiRequest<{ status: string }>(API_CONFIG.endpoints.health);
+  }
+  return { status: 'ok' };
+}
+
+export async function getCurrentUserProfile(): Promise<UserProfile> {
+  if (!API_CONFIG.useMock) {
+    return apiRequest<UserProfile>(API_CONFIG.endpoints.userProfile);
+  }
+  await sleep(150);
+  return {
+    id: 1,
+    lead_id: 1,
+    free_test_attempts: 0,
+    strengths: [],
+    weaknesses: [],
+    lead: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function updateUserStrengths(
+  payload: UserStrengthsPayload
+): Promise<UserProfile> {
+  if (!API_CONFIG.useMock) {
+    return apiRequest<UserProfile>(API_CONFIG.endpoints.userStrengths, {
+      method: 'PUT',
+      body: payload,
+    });
+  }
+  await sleep(150);
+  return {
+    id: 1,
+    lead_id: 1,
+    free_test_attempts: 0,
+    strengths: payload.strengths,
+    weaknesses: payload.weaknesses,
+    lead: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function getUserPerformance(): Promise<UserPerformanceResponse> {
+  if (!API_CONFIG.useMock) {
+    return apiRequest<UserPerformanceResponse>(API_CONFIG.endpoints.userPerformance);
+  }
+  await sleep(150);
+  return { strengths: [], weaknesses: [], topics: [] };
+}
+
+export async function getTestHistory(params?: {
+  page?: number;
+  size?: number;
+  status?: TestAttemptStatus;
+}): Promise<TestAttemptSummary[]> {
+  if (!API_CONFIG.useMock) {
+    const qs = buildQueryString({
+      page: params?.page,
+      size: params?.size,
+      status: params?.status,
+    });
+    return apiRequest<TestAttemptSummary[]>(`${API_CONFIG.endpoints.testHistory}${qs}`);
+  }
+  await sleep(150);
+  return [];
+}
+
+export async function getTestAttempt(
+  attemptId: string | number
+): Promise<TestAttemptDetail> {
+  if (!API_CONFIG.useMock) {
+    const data = await apiRequest<BackendTestAttemptOut | BackendTestAttemptResultOut>(
+      API_CONFIG.endpoints.testAttempt(attemptId)
+    );
+    if (data.status === 'in_progress') {
+      return {
+        status: 'in_progress',
+        test: mapAttemptToGeneratedTest(data as BackendTestAttemptOut),
+      };
+    }
+    const performance = await getUserPerformance().catch(() => null);
+    return {
+      status: data.status,
+      report: buildDiagnosticReport(data as BackendTestAttemptResultOut, performance),
+    };
+  }
+  throw new ApiError('Mock test attempt lookup is not supported', 404);
+}
+
+export async function getAllLeads(params?: {
+  page?: number;
+  size?: number;
+}): Promise<LeadRecord[]> {
+  if (!API_CONFIG.useMock) {
+    const qs = buildQueryString({
+      page: params?.page,
+      size: params?.size,
+    });
+    return apiRequest<LeadRecord[]>(`${API_CONFIG.endpoints.allLeads}${qs}`);
+  }
+  await sleep(150);
+  return [];
 }
 
 export function normalizeIndianPhone(raw: string): string {
@@ -61,15 +530,65 @@ export function normalizeIndianPhone(raw: string): string {
 
 export function getChaptersFor(grade: GradeLevel, subject: SubjectSelection): ChapterMeta[] {
   const g = SYLLABUS_DATA[grade] || SYLLABUS_DATA[10];
-  if (subject === 'Both') {
-    return [...g.Mathematics, ...g.Science];
-  }
   return g[subject];
+}
+
+export async function fetchChaptersFor(
+  grade: GradeLevel,
+  subject: SubjectSelection
+): Promise<ChapterMeta[]> {
+  if (!API_CONFIG.useMock) {
+    const qs = buildQueryString({ grade, subject });
+    const rows = await apiRequest<BackendChapterOut[]>(
+      `${API_CONFIG.endpoints.chapters}${qs}`
+    );
+    return rows.map((ch) => ({
+      id: ch.id,
+      name: ch.name,
+      weightage: ch.subject || 'Board Syllabus',
+    }));
+  }
+  return getChaptersFor(grade, subject);
+}
+
+export async function sendLoginOtp(
+  mobileNumber: string
+): Promise<{ mobile_number: string; message: string }> {
+  if (!API_CONFIG.useMock) {
+    return apiRequest<{ mobile_number: string; message: string }>(
+      API_CONFIG.endpoints.sendOtp,
+      { method: 'POST', body: { mobileNumber } }
+    );
+  }
+  await sleep(180);
+  return { mobile_number: mobileNumber, message: 'OTP generated successfully' };
 }
 
 export async function createLeadUser(payload: LeadUserPayload): Promise<LeadUserResponse> {
   if (!API_CONFIG.useMock) {
-    return postJson<LeadUserResponse>(API_CONFIG.endpoints.createUser, payload);
+    let leadId = 0;
+    try {
+      const created = await apiRequest<BackendUserCreationResponse>(
+        API_CONFIG.endpoints.createUser,
+        { method: 'POST', body: payload }
+      );
+      leadId = created.lead_id;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await sendLoginOtp(payload.mobileNumber);
+      } else {
+        throw err;
+      }
+    }
+
+    return {
+      userId: leadId ? String(leadId) : payload.mobileNumber,
+      name: payload.name,
+      mobileNumber: payload.mobileNumber,
+      grade: payload.grade,
+      interestedSubjects: payload.interestedSubjects,
+      otpRequired: API_CONFIG.requireOtp,
+    };
   }
 
   await sleep(240);
@@ -79,16 +598,25 @@ export async function createLeadUser(payload: LeadUserPayload): Promise<LeadUser
     mobileNumber: payload.mobileNumber,
     grade: payload.grade,
     interestedSubjects: payload.interestedSubjects,
-    otpRequired: API_CONFIG.requireOtp,
+    otpRequired: false,
   };
 }
 
 export async function verifyLeadOtp(payload: {
   mobileNumber: string;
   otp: number;
-}): Promise<{ verified: boolean }> {
+}): Promise<{ verified: boolean; userId?: string; user?: UserProfile }> {
   if (!API_CONFIG.useMock) {
-    return postJson<{ verified: boolean }>(API_CONFIG.endpoints.verifyOtp, payload);
+    const loginRes = await apiRequest<BackendLoginResponse>(
+      API_CONFIG.endpoints.login,
+      { method: 'POST', body: payload }
+    );
+    setAuthToken(loginRes.access_token);
+    return {
+      verified: true,
+      userId: String(loginRes.user.id),
+      user: loginRes.user,
+    };
   }
   await sleep(220);
   return { verified: true };
@@ -98,17 +626,43 @@ export async function generateDiagnosticTest(
   payload: TestGenerationPayload
 ): Promise<GeneratedTestResponse> {
   if (!API_CONFIG.useMock) {
-    return postJson<GeneratedTestResponse>(API_CONFIG.endpoints.generateTest, payload);
+    const chapters =
+      payload.chapters.length > 0
+        ? payload.chapters
+        : (await fetchChaptersFor(payload.grade, payload.subject)).map((ch) => ch.id);
+
+    if (chapters.length === 0) {
+      throw new ApiError(
+        `No chapters available in the database for Class ${payload.grade} ${payload.subject}.`,
+        404
+      );
+    }
+
+    const attempt = await apiRequest<BackendTestAttemptOut>(
+      API_CONFIG.endpoints.generateTest,
+      {
+        method: 'POST',
+        body: {
+          grade: payload.grade,
+          subject: payload.subject,
+          difficulty: payload.difficulty,
+          type: payload.type,
+          chapters,
+          total_questions: payload.total_questions ?? 40,
+        },
+      }
+    );
+
+    return mapAttemptToGeneratedTest(attempt, payload.subject);
   }
 
   await sleep(550);
 
   const grade: GradeLevel = payload.grade === 9 ? 9 : 10;
-  const subjects: CoreSubject[] =
-    payload.subject === 'Both' ? ['Mathematics', 'Science'] : [payload.subject];
+  const subject: CoreSubject = payload.subject === 'Science' ? 'Science' : 'Mathematics';
 
   let pool = QUESTION_BANK.filter(
-    (q) => q.grade === grade && subjects.includes(q.subject)
+    (q) => q.grade === grade && q.subject === subject
   );
 
   if (payload.chapters.length > 0) {
@@ -116,10 +670,11 @@ export async function generateDiagnosticTest(
     if (filtered.length > 0) pool = filtered;
   }
 
-  const mcqs = pool.filter((q) => q.type === 'mcq').slice(0, payload.subject === 'Both' ? 4 : 3);
-  const longs = pool
-    .filter((q) => q.type === 'long_answer')
-    .slice(0, payload.subject === 'Both' ? 2 : 1);
+  const includeMcq = !payload.type || payload.type.length === 0 || payload.type.includes('mcq');
+  const includeLong = Boolean(payload.type?.includes('long_answer'));
+
+  const mcqs = includeMcq ? pool.filter((q) => q.type === 'mcq').slice(0, 4) : [];
+  const longs = includeLong ? pool.filter((q) => q.type === 'long_answer').slice(0, 1) : [];
 
   const questions: DiagnosticQuestion[] = [...mcqs, ...longs].map((q) => ({
     id: q.id,
@@ -152,7 +707,35 @@ export async function submitDiagnosticTest(payload: {
   answers: StudentAnswerPayload[];
 }): Promise<DiagnosticReportResponse> {
   if (!API_CONFIG.useMock) {
-    return postJson<DiagnosticReportResponse>(API_CONFIG.endpoints.submitTest, payload);
+    const formattedAnswers = payload.answers.map((ans) => {
+      let answerText = '';
+      if (ans.type === 'mcq') {
+        if (
+          typeof ans.selectedIndex === 'number' &&
+          ans.selectedIndex >= 0 &&
+          ans.selectedIndex < LETTERS.length
+        ) {
+          answerText = LETTERS[ans.selectedIndex];
+        }
+      } else {
+        answerText = ans.textAnswer?.trim() || '';
+      }
+      return {
+        question_id: Number(ans.questionId),
+        answer: answerText,
+      };
+    });
+
+    const result = await apiRequest<BackendTestAttemptResultOut>(
+      API_CONFIG.endpoints.submitTest(payload.testId),
+      {
+        method: 'POST',
+        body: { answers: formattedAnswers },
+      }
+    );
+    const performance = await getUserPerformance().catch(() => null);
+
+    return buildDiagnosticReport(result, performance, payload.answers);
   }
 
   await sleep(900);
@@ -163,7 +746,16 @@ export async function requestFacultyCallback(
   payload: CallbackRequestPayload
 ): Promise<CallbackResponse> {
   if (!API_CONFIG.useMock) {
-    return postJson<CallbackResponse>(API_CONFIG.endpoints.requestCallback, payload);
+    try {
+      return await apiRequest<CallbackResponse>(API_CONFIG.endpoints.requestCallback, {
+        method: 'POST',
+        body: payload,
+      });
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) {
+        throw err;
+      }
+    }
   }
 
   await sleep(280);

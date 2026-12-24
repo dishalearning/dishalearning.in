@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { ExternalLink, MapPin, Mic, Phone, Target, Zap } from 'lucide-react';
-import { SYLLABUS_DATA } from '@/lib/mock-data';
-import type { CoreSubject, GradeLevel, SubjectSelection } from '@/lib/types';
+import { useEffect, useState } from 'react';
+import { CheckSquare, ExternalLink, MapPin, Phone, Target, Zap } from 'lucide-react';
+import { fetchChaptersFor } from '@/lib/api';
+import type { ChapterMeta, CoreSubject, GradeLevel, SubjectSelection } from '@/lib/types';
 
 interface LandingSectionsProps {
   onSelectTargetFromSyllabus: (grade: GradeLevel, subject: SubjectSelection) => void;
@@ -37,19 +37,46 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
     grade: 10,
     subject: 'Mathematics',
   });
+  const [chapters, setChapters] = useState<ChapterMeta[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [chaptersError, setChaptersError] = useState('');
   const [mapLoaded, setMapLoaded] = useState(false);
 
-  const chapters = SYLLABUS_DATA[sylTab.grade][sylTab.subject];
+  useEffect(() => {
+    let cancelled = false;
+    setChaptersLoading(true);
+    setChaptersError('');
+
+    fetchChaptersFor(sylTab.grade, sylTab.subject)
+      .then((list) => {
+        if (!cancelled) setChapters(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setChapters([]);
+          setChaptersError(
+            err instanceof Error ? err.message : 'Unable to load chapters right now.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setChaptersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sylTab.grade, sylTab.subject]);
 
   return (
     <>
       {/* How It Works */}
       <section id="howItWorksSection" className="section-block" aria-label="How the Diagnostic Works">
         <div className="section-head">
-          <span className="section-kicker">Fast &amp; Steady · Like Disha’s Formula</span>
-          <h2 className="section-title">No Typing Essays. Just Tap, Speak &amp; Conquer Boards.</h2>
+          <span className="section-kicker">Simple For Parents &amp; Students</span>
+          <h2 className="section-title">An Honest Checkup in 3 Easy Steps.</h2>
           <p className="section-sub">
-            Built for phones so Class 9 &amp; 10 students finish in 8 minutes without frustration.
+            Made for mobile phones—quick tap-only MCQs you can finish at home with zero typing.
           </p>
         </div>
 
@@ -61,24 +88,24 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
               </span>
               <span className="step-tag">STEP 01</span>
             </div>
-            <h3 className="step-card-title">Custom AI Paper in 5 Seconds</h3>
+            <h3 className="step-card-title">Pick Class 9 or 10 CBSE</h3>
             <p className="step-card-desc">
-              Pick Class 9 or 10 and Maths, Science, or Both. Our engine picks high-weightage CBSE
-              Board &amp; NCERT concepts.
+              Choose Maths or Science. We generate a focused test from important NCERT &amp; CBSE
+              Board chapters.
             </p>
           </article>
 
           <article className="panel pad step-card step-amber">
             <div className="step-icon-row">
               <span className="step-num">
-                <Mic size={18} aria-hidden="true" />
+                <CheckSquare size={18} aria-hidden="true" />
               </span>
               <span className="step-tag">STEP 02</span>
             </div>
-            <h3 className="step-card-title">Tap MCQs &amp; Speak Long Answers</h3>
+            <h3 className="step-card-title">Tap Through Quick CBSE MCQs</h3>
             <p className="step-card-desc">
-              Hate typing 5-line derivations on mobile? Tap the mic and explain your reasoning aloud
-              in plain English.
+              No typing on a phone keyboard. Focused multiple-choice questions test real concept
+              clarity across chapters.
             </p>
           </article>
 
@@ -89,10 +116,10 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
               </span>
               <span className="step-tag">STEP 03</span>
             </div>
-            <h3 className="step-card-title">Instant Strong/Weak Chapter Map</h3>
+            <h3 className="step-card-title">Review Report &amp; Meet Our Teachers</h3>
             <p className="step-card-desc">
-              Get color-coded strong vs weak chapters, missing CBSE marking keywords, and exact
-              NCERT exercises to fix first.
+              See strong vs weak chapters immediately—and visit our Sector 46/C center if you’d like
+              personal small-batch support.
             </p>
           </article>
         </div>
@@ -105,15 +132,17 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
         aria-label="Class 9 and 10 Syllabus Coverage"
       >
         <div className="section-head">
-          <span className="section-kicker">NCERT &amp; CBSE Blueprint</span>
-          <h2 className="section-title">Every High-Weightage 9th &amp; 10th Chapter Covered.</h2>
+          <span className="section-kicker">CBSE &amp; NCERT Aligned</span>
+          <h2 className="section-title">Class 9 &amp; 10 CBSE Chapters Covered.</h2>
         </div>
 
         <div className="panel">
           <div className="list-header pad">
             <div>
-              <h3 className="panel-heading">Pick a Class &amp; Subject to Preview</h3>
-              <p className="section-sub">Check marks distribution before starting your free test.</p>
+              <h3 className="panel-heading">Preview Chapters Included</h3>
+              <p className="section-sub">
+                See the CBSE chapters available in this checkup before starting.
+              </p>
             </div>
             <div className="syllabus-tabs" role="tablist" aria-label="Syllabus Grade and Subject">
               {(
@@ -142,27 +171,42 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
           </div>
 
           <div className="syllabus-grid pad">
-            {chapters.map((ch) => (
-              <div
-                key={ch.id}
-                className={`syl-card ${sylTab.subject === 'Science' ? 'science' : ''}`}
-              >
-                <strong>{ch.name}</strong>
-                <span className="syl-weight">Board Weightage: ~{ch.weightage}</span>
-              </div>
-            ))}
+            {chaptersLoading ? (
+              <p className="count-label">
+                Loading Class {sylTab.grade} {sylTab.subject} chapters…
+              </p>
+            ) : chaptersError ? (
+              <p className="count-label">{chaptersError}</p>
+            ) : chapters.length === 0 ? (
+              <p className="count-label">
+                No chapters added yet for Class {sylTab.grade} {sylTab.subject}.
+              </p>
+            ) : (
+              chapters.map((ch) => (
+                <div
+                  key={ch.id}
+                  className={`syl-card ${sylTab.subject === 'Science' ? 'science' : ''}`}
+                >
+                  <strong>{ch.name}</strong>
+                  <span className="syl-weight">
+                    Class {sylTab.grade} · {sylTab.subject}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
 
           <div className="summary-bar">
             <span className="summary-label">
-              Ready to test your Class {sylTab.grade} {sylTab.subject} readiness right now?
+              Want to see how your child scores in Class {sylTab.grade} {sylTab.subject}?
             </span>
             <button
               type="button"
               className="btn primary"
               onClick={() => onSelectTargetFromSyllabus(sylTab.grade, sylTab.subject)}
             >
-              Test Class {sylTab.grade} {sylTab.subject} Free →
+              Take Free Class {sylTab.grade}{' '}
+              {sylTab.subject === 'Mathematics' ? 'Maths' : 'Science'} Test →
             </button>
           </div>
         </div>
@@ -175,10 +219,11 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
         aria-label="Student Reviews on Google"
       >
         <div className="section-head">
-          <span className="section-kicker">Proven Chandigarh Results</span>
-          <h2 className="section-title">4.8★ Rated by Sector 46 Parents &amp; Toppers.</h2>
+          <span className="section-kicker">Chandigarh &amp; Tricity Trust</span>
+          <h2 className="section-title">Why Tricity Parents Choose Our Small Batches.</h2>
           <p className="section-sub">
-            16+ years of mentoring Board, JEE &amp; NEET achievers in Chandigarh since November 2009.
+            17 years of calm, concept-first mentoring in Sector 46/C—small batch sizes, reasonable
+            fees, and teachers who know every student by name.
           </p>
         </div>
 
@@ -190,8 +235,8 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
               <strong>86%</strong> five-star parent &amp; student ratings
             </div>
             <div className="rating-exp">
-              <strong>16+ Years of Excellence</strong>
-              <span>Established Nov 2009 · #3449, Sector 46/C, Chandigarh</span>
+              <strong>Small Batches · Reasonable Fees</strong>
+              <span>Est. Nov 2009 · #3449, Sector 46/C, Chandigarh</span>
             </div>
           </div>
 
@@ -214,32 +259,33 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
         aria-label="Visit Disha Learning in Chandigarh"
       >
         <div className="section-head">
-          <span className="section-kicker">Offline + Hybrid Doubt Support</span>
+          <span className="section-kicker">Offline Classes · Sector 46/C, Chandigarh</span>
           <h2 className="section-title">
-            Turn Weak Chapters into 95+ Marks. Visit Disha Learning, Sector 46/C.
+            Looking for Personal Attention in a Small Batch? Come Meet Us.
           </h2>
         </div>
 
         <div className="panel visit-grid">
           <div className="pad visit-info">
-            <span className="panel-badge badge-amber">Google Business Profile</span>
-            <h3 className="panel-heading">Disha Learning Coaching Center</h3>
+            <span className="panel-badge badge-amber">Small Batches · Reasonable Fees</span>
+            <h3 className="panel-heading">Disha Learning — Sector 46/C Center</h3>
             <p className="section-sub">
-              Classes 9th, 10th, 11th &amp; 12th (Mathematics &amp; Science · Boards, JEE &amp; NEET).
-              Walk in with your AI Diagnostic Report for a free 1-on-1 counseling session.
+              Offline CBSE coaching for Classes 9th, 10th, 11th &amp; 12th (Mathematics &amp;
+              Science, plus JEE/NEET foundation). Bring your child’s free diagnostic report for a
+              warm, no-pressure 1-on-1 chat with our teachers.
             </p>
 
             <div className="visit-details">
               <div className="visit-row">
                 <strong>Center Address</strong>
-                <span>#3449, Sector 46/C, Chandigarh</span>
+                <span>#3449, Sector 46/C, Chandigarh (Serving Chandigarh, Mohali &amp; Panchkula)</span>
               </div>
               <div className="visit-row">
-                <strong>Counseling &amp; Batch Timings</strong>
-                <span>Mon – Fri · 1:00 PM to 8:00 PM</span>
+                <strong>Why Parents Prefer Disha</strong>
+                <span>Small batch sizes, regular doubt clearing &amp; honest fee structure</span>
               </div>
               <div className="visit-row">
-                <strong>Direct Helpline</strong>
+                <strong>Timings &amp; Direct Helpline (Mon – Fri, 1 PM – 8 PM)</strong>
                 <span>
                   <a href="tel:+919779103449">+91 9779103449</a> ·{' '}
                   <a href="tel:+918847342181">+91 8847342181</a>
@@ -253,12 +299,12 @@ export function LandingSections({ onSelectTargetFromSyllabus }: LandingSectionsP
                 <span>Call +91 9779103449</span>
               </a>
               <a
-                href="https://wa.me/919779103449?text=Hi%20Disha%20Learning%2C%20I%20visited%20your%20page%20and%20want%20to%20know%20more%20about%20Class%209%2F10%20batches."
+                href="https://wa.me/919779103449?text=Hi%20Disha%20Learning%2C%20we%20are%20looking%20for%20small-batch%20CBSE%20offline%20classes%20in%20Chandigarh%20and%20would%20like%20to%20visit%20Sector%2046%2FC."
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-amber"
               >
-                WhatsApp Counselor
+                Ask About Batches on WhatsApp
               </a>
             </div>
           </div>

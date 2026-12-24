@@ -1,10 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Moon, Phone, Sun } from 'lucide-react';
+import { Phone, User } from 'lucide-react';
 import {
+  clearAuthToken,
   createLeadUser,
   generateDiagnosticTest,
+  getCurrentUserProfile,
+  getTestAttempt,
+  hasAuthToken,
   submitDiagnosticTest,
   verifyLeadOtp,
 } from '@/lib/api';
@@ -14,14 +18,15 @@ import type {
   GradeLevel,
   StudentAnswerPayload,
   SubjectSelection,
+  UserProfile,
 } from '@/lib/types';
 import { DiagnosticReport } from './DiagnosticReport';
 import { LandingSections } from './LandingSections';
 import { LeadFormCard } from './LeadFormCard';
+import { StudentDashboard } from './StudentDashboard';
 import { TestRunner } from './TestRunner';
 
-type ActiveView = 'landing' | 'test' | 'report';
-const THEME_STORAGE_KEY = 'disha_theme_v1';
+type ActiveView = 'landing' | 'test' | 'report' | 'history';
 
 function readUtmParams(): Record<string, string> {
   if (typeof window === 'undefined') return {};
@@ -35,11 +40,12 @@ function readUtmParams(): Record<string, string> {
 }
 
 export function DishaApp() {
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [view, setView] = useState<ActiveView>('landing');
 
   const [grade, setGrade] = useState<GradeLevel>(10);
-  const [subject, setSubject] = useState<SubjectSelection>('Both');
+  const [subject, setSubject] = useState<SubjectSelection>('Mathematics');
+
+  const [loggedInUser, setLoggedInUser] = useState<UserProfile | null>(null);
 
   const [leadBusy, setLeadBusy] = useState(false);
   const [studentInfo, setStudentInfo] = useState<{
@@ -52,52 +58,56 @@ export function DishaApp() {
   } | null>(null);
 
   const [testLoading, setTestLoading] = useState(false);
+  const [testError, setTestError] = useState('');
   const [otpRequired, setOtpRequired] = useState(false);
   const [activeTest, setActiveTest] = useState<GeneratedTestResponse | null>(null);
   const [answers, setAnswers] = useState<Record<string, StudentAnswerPayload>>({});
 
   const [grading, setGrading] = useState(false);
   const [gradingStep, setGradingStep] = useState(0);
+  const [reportError, setReportError] = useState('');
   const [report, setReport] = useState<DiagnosticReportResponse | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'dark') setTheme('dark');
-    } catch {
-      // ignore
+    if (hasAuthToken()) {
+      getCurrentUserProfile()
+        .then((profile) => setLoggedInUser(profile))
+        .catch(() => {
+          clearAuthToken();
+        });
     }
   }, []);
 
-  const toggleTheme = () => {
-    setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
-
   const launchGeneratedTest = async (info: NonNullable<typeof studentInfo>) => {
+    setTestError('');
     setTestLoading(true);
     setView('test');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    const generated = await generateDiagnosticTest({
-      userId: info.userId,
-      grade: info.grade,
-      subject: info.subject,
-      difficulty: ['easy', 'medium', 'hard'],
-      type: ['mcq', 'long_answer'],
-      chapters: info.chapters,
-    });
+    try {
+      const generated = await generateDiagnosticTest({
+        userId: info.userId,
+        grade: info.grade,
+        subject: info.subject,
+        difficulty: ['hard'],
+        type: ['mcq'],
+        chapters: info.chapters,
+        total_questions: 40,
+      });
 
-    setActiveTest(generated);
-    setAnswers({});
-    setTestLoading(false);
+      setActiveTest(generated);
+      setAnswers({});
+      setLoggedInUser((prev) =>
+        prev ? { ...prev, free_test_attempts: prev.free_test_attempts + 1 } : prev
+      );
+    } catch (err) {
+      setActiveTest(null);
+      setTestError(
+        err instanceof Error ? err.message : 'Unable to generate your test right now.'
+      );
+    } finally {
+      setTestLoading(false);
+    }
   };
 
   const handleLeadSubmit = async (formData: {
@@ -109,10 +119,26 @@ export function DishaApp() {
   }) => {
     setLeadBusy(true);
     try {
-      const interestedSubjects =
-        formData.subject === 'Both'
-          ? (['Mathematics', 'Science'] as const)
-          : ([formData.subject] as const);
+      if (
+        loggedInUser?.lead &&
+        hasAuthToken() &&
+        loggedInUser.lead.mobile_number === formData.mobileNumber
+      ) {
+        const nextInfo = {
+          userId: String(loggedInUser.id),
+          name: formData.name,
+          mobileNumber: formData.mobileNumber,
+          grade: formData.grade,
+          subject: formData.subject,
+          chapters: formData.chapters,
+        };
+        setStudentInfo(nextInfo);
+        setOtpRequired(false);
+        await launchGeneratedTest(nextInfo);
+        return;
+      }
+
+      const interestedSubjects = [formData.subject];
 
       const userRes = await createLeadUser({
         name: formData.name,
@@ -148,9 +174,16 @@ export function DishaApp() {
 
   const handleVerifyOtp = async (otp: number) => {
     if (!studentInfo) return;
-    await verifyLeadOtp({ mobileNumber: studentInfo.mobileNumber, otp });
+    const verified = await verifyLeadOtp({ mobileNumber: studentInfo.mobileNumber, otp });
+    if (verified.user) {
+      setLoggedInUser(verified.user);
+    }
+    const nextInfo = verified.userId
+      ? { ...studentInfo, userId: verified.userId }
+      : studentInfo;
+    setStudentInfo(nextInfo);
     setOtpRequired(false);
-    await launchGeneratedTest(studentInfo);
+    await launchGeneratedTest(nextInfo);
   };
 
   const handleUpdateAnswer = (questionId: string, payload: StudentAnswerPayload) => {
@@ -161,6 +194,8 @@ export function DishaApp() {
     if (!activeTest || !studentInfo) return;
 
     setView('report');
+    setReportError('');
+    setReport(null);
     setGrading(true);
     setGradingStep(0);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -189,6 +224,15 @@ export function DishaApp() {
         answers: orderedAnswers,
       });
       setReport(result);
+      if (hasAuthToken()) {
+        getCurrentUserProfile()
+          .then((profile) => setLoggedInUser(profile))
+          .catch(() => {});
+      }
+    } catch (err) {
+      setReportError(
+        err instanceof Error ? err.message : 'Unable to submit test right now.'
+      );
     } finally {
       clearInterval(stepInterval);
       setGrading(false);
@@ -200,6 +244,61 @@ export function DishaApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenDashboard = () => {
+    setView('history');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLogout = () => {
+    clearAuthToken();
+    setLoggedInUser(null);
+    setView('landing');
+  };
+
+  const handleOpenAttempt = async (attemptId: number) => {
+    const detail = await getTestAttempt(attemptId);
+    const activeUser = loggedInUser;
+    const info = {
+      userId: activeUser ? String(activeUser.id) : '0',
+      name: activeUser?.lead?.name || 'Student',
+      mobileNumber: activeUser?.lead?.mobile_number || '',
+      grade: (detail.status === 'in_progress'
+        ? detail.test.grade
+        : activeUser?.lead?.grade === 9
+        ? 9
+        : 10) as GradeLevel,
+      subject: (detail.status === 'in_progress'
+        ? detail.test.subject
+        : 'Mathematics') as SubjectSelection,
+      chapters: [] as number[],
+    };
+    setStudentInfo(info);
+
+    if (detail.status === 'in_progress') {
+      setOtpRequired(false);
+      setTestError('');
+      setActiveTest(detail.test);
+      setAnswers({});
+      setView('test');
+    } else {
+      setReportError('');
+      setGrading(false);
+      setReport(detail.report);
+      setView('report');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStartNewFromDashboard = () => {
+    if (loggedInUser?.lead) {
+      setGrade(loggedInUser.lead.grade === 9 ? 9 : 10);
+    }
+    setView('landing');
+    setTimeout(() => {
+      document.getElementById('startTestCard')?.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
+  };
+
   const handleSelectTargetFromSyllabus = (nextGrade: GradeLevel, nextSubject: SubjectSelection) => {
     setGrade(nextGrade);
     setSubject(nextSubject);
@@ -208,13 +307,13 @@ export function DishaApp() {
   };
 
   return (
-    <div id="kbRoot" className="kb" data-theme={theme}>
-      {/* High-Impact EdTech Promo Ribbon */}
+    <div id="kbRoot" className="kb" data-theme="light">
+      {/* Announcement Ribbon */}
       {view === 'landing' && (
         <div className="promo-ribbon">
-          <span className="promo-pill">Boards 2026–27</span>
+          <span className="promo-pill">CBSE Tricity</span>
           <span>
-            Free AI Chapter Diagnostic for Class 9th &amp; 10th · Speak Long Answers, Get Instant Practice Plan
+            Free Maths &amp; Science MCQ Checkup for Class 9th &amp; 10th · Small-Batch Offline Classes in Sector 46/C, Chandigarh
           </span>
         </div>
       )}
@@ -254,24 +353,19 @@ export function DishaApp() {
         )}
 
         <div className="top-actions">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={handleOpenDashboard}
+          >
+            <User size={15} aria-hidden="true" />
+            <span>{loggedInUser ? 'My Tests' : 'Login / My Tests'}</span>
+          </button>
+
           <a href="tel:+919779103449" className="btn top-call-btn" aria-label="Call Disha Learning">
             <Phone size={16} aria-hidden="true" />
             <span className="wide">+91 9779103449</span>
           </a>
-
-          <button
-            type="button"
-            className="theme"
-            aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            title={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-            onClick={toggleTheme}
-          >
-            {theme === 'dark' ? (
-              <Sun size={18} aria-hidden="true" />
-            ) : (
-              <Moon size={18} aria-hidden="true" />
-            )}
-          </button>
         </div>
       </header>
 
@@ -286,18 +380,19 @@ export function DishaApp() {
               <div className="hero-grid">
                 <div className="hero-copy">
                   <div className="hero-pill">
-                    <span>⚡ CLASS 9 &amp; 10 BOARD SPECIAL · 100% FREE AI TEST</span>
+                    <span>CBSE Class 9 &amp; 10 · Chandigarh &amp; Tricity</span>
                   </div>
 
                   <h1 className="hero-title">
-                    Score 95%+ in Boards —{' '}
-                    <span className="hero-accent">Fix Your Weak Chapters</span> in 8 Mins.
+                    See Where Your Child Stands Before Boards —{' '}
+                    <span className="hero-accent">Strong &amp; Weak Chapters</span> Clearly Mapped.
                   </h1>
 
                   <p className="hero-sub">
-                    Don’t lose easy Board marks to hidden gaps. Take Disha Learning’s AI diagnostic
-                    with <strong>MCQs + Speak-Aloud Long Answers</strong> (zero essay typing on
-                    phone) and get your exact NCERT practice roadmap instantly.
+                    Take a free CBSE Maths &amp; Science MCQ checkup together at home. Your child
+                    simply taps through focused multiple-choice questions on any phone—no typing
+                    needed. Get a clear chapter report and honest guidance from our Sector 46/C
+                    teachers.
                   </p>
 
                   <ul className="hero-benefits">
@@ -306,8 +401,8 @@ export function DishaApp() {
                         ✓
                       </span>
                       <span>
-                        <strong>Voice-First Long Answers:</strong> Tap the mic and explain like
-                        you’re talking to a teacher — AI grades concepts automatically
+                        <strong>Tap-Only MCQs on Phone:</strong> No typing or lengthy writing—just
+                        focused CBSE concept questions that pinpoint gaps accurately
                       </span>
                     </li>
                     <li>
@@ -315,8 +410,8 @@ export function DishaApp() {
                         ★
                       </span>
                       <span>
-                        <strong>Pinpoint Mark Leaks:</strong> Instantly separates Strong chapters from
-                        High-Weightage Weak topics
+                        <strong>Clear Chapter-by-Chapter Picture:</strong> Know which CBSE topics
+                        are solid and which need help before exam pressure builds
                       </span>
                     </li>
                     <li>
@@ -324,8 +419,8 @@ export function DishaApp() {
                         →
                       </span>
                       <span>
-                        <strong>Guided Practice Plan:</strong> Exact NCERT exercises + optional free
-                        1-on-1 review at Sector 46/C Chandigarh
+                        <strong>Small Batches, Reasonable Fees:</strong> Offline mentoring at Sector
+                        46/C since 2009—where every student gets noticed
                       </span>
                     </li>
                   </ul>
@@ -333,15 +428,15 @@ export function DishaApp() {
                   <div className="trust-grid" aria-label="Disha Learning credibility">
                     <div className="trust-card gold">
                       <strong>4.8 ★ Google</strong>
-                      <span>36+ Verified Parent Reviews</span>
+                      <span>36+ Tricity Parent Reviews</span>
                     </div>
                     <div className="trust-card">
-                      <strong>16+ Years</strong>
-                      <span>Mentoring Since Nov 2009</span>
+                      <strong>17 Years</strong>
+                      <span>Small Batches Since 2009</span>
                     </div>
                     <div className="trust-card">
-                      <strong>9th–12th</strong>
-                      <span>Boards · JEE · NEET Prep</span>
+                      <strong>Sec 46/C</strong>
+                      <span>CBSE Class 9–12 Offline</span>
                     </div>
                   </div>
                 </div>
@@ -349,6 +444,8 @@ export function DishaApp() {
                 <LeadFormCard
                   grade={grade}
                   subject={subject}
+                  initialName={loggedInUser?.lead?.name}
+                  initialPhone={loggedInUser?.lead?.mobile_number}
                   onGradeChange={setGrade}
                   onSubjectChange={setSubject}
                   onSubmit={handleLeadSubmit}
@@ -361,14 +458,27 @@ export function DishaApp() {
           </div>
         )}
 
+        {view === 'history' && (
+          <StudentDashboard
+            user={loggedInUser}
+            onAuthenticated={(profile) => setLoggedInUser(profile)}
+            onLogout={handleLogout}
+            onOpenAttempt={handleOpenAttempt}
+            onStartNewTest={handleStartNewFromDashboard}
+            onBack={handleBackToLanding}
+          />
+        )}
+
         {view === 'test' && (
           <TestRunner
             loading={testLoading}
+            error={testError}
             otpStep={{ required: otpRequired, phone: studentInfo?.mobileNumber || '' }}
             test={activeTest}
             answers={answers}
             onVerifyOtp={handleVerifyOtp}
             onCancelOtp={handleBackToLanding}
+            onRetry={studentInfo ? () => void launchGeneratedTest(studentInfo) : undefined}
             onUpdateAnswer={handleUpdateAnswer}
             onFinishTest={handleFinishTest}
             onExitTest={handleBackToLanding}
@@ -379,11 +489,13 @@ export function DishaApp() {
           <DiagnosticReport
             grading={grading}
             gradingStep={gradingStep}
+            error={reportError}
             studentName={studentInfo.name}
             studentPhone={studentInfo.mobileNumber}
             userId={studentInfo.userId}
             grade={studentInfo.grade}
             report={report}
+            onBackToTest={() => setView('test')}
             onRetake={handleBackToLanding}
           />
         )}
@@ -392,8 +504,8 @@ export function DishaApp() {
       {view === 'landing' && (
         <div className="mobile-sticky-cta">
           <div className="sticky-cta-text">
-            <strong>Free 9th &amp; 10th AI Test</strong>
-            <span>Speak answers · Get weak chapter map</span>
+            <strong>Free CBSE 9th &amp; 10th Checkup</strong>
+            <span>Quick MCQs · Instant chapter report</span>
           </div>
           <a href="#startTestCard" className="btn primary">
             Start Free Test →
@@ -411,64 +523,76 @@ export function DishaApp() {
                 </span>
                 <div>
                   <strong className="foot-brand-name">Disha Learning</strong>
-                  <div className="foot-brand-tag">Sector 46/C, Chandigarh · Since 2009</div>
+                  <div className="foot-brand-tag">Sector 46/C, Chandigarh · Est. Nov 2009</div>
                 </div>
               </div>
               <p className="foot-desc">
-                Fast diagnosis, steady mastery. Helping Class 9th–12th students ace Board exams, JEE
-                &amp; NEET with concept-first mentoring and AI weak-topic insights.
+                Honest, small-batch CBSE coaching at reasonable fees in Chandigarh &amp; Tricity.
+                Personal attention for Classes 9th–12th in Maths &amp; Science.
               </p>
               <div className="foot-rating-pill">
                 <span>★ 4.8 / 5 Google Rating</span>
                 <span>·</span>
-                <span>36+ Verified Reviews</span>
+                <span>36+ Tricity Reviews</span>
               </div>
             </div>
 
             <div className="foot-col">
-              <h3 className="foot-heading">Free AI Diagnostic</h3>
+              <h3 className="foot-heading">Free Checkup</h3>
               <ul className="foot-links">
                 <li>
                   <button
                     type="button"
                     className="foot-link-btn"
-                    onClick={() => handleSelectTargetFromSyllabus(10, 'Both')}
+                    onClick={() => handleSelectTargetFromSyllabus(10, 'Mathematics')}
                   >
-                    Class 10 Board AI Test
+                    Class 10 CBSE Maths Test
                   </button>
                 </li>
                 <li>
                   <button
                     type="button"
                     className="foot-link-btn"
-                    onClick={() => handleSelectTargetFromSyllabus(9, 'Both')}
+                    onClick={() => handleSelectTargetFromSyllabus(10, 'Science')}
                   >
-                    Class 9 Foundation Test
+                    Class 10 CBSE Science Test
                   </button>
                 </li>
                 <li>
-                  <a href="#howItWorksSection">How Speech Answers Work</a>
+                  <button
+                    type="button"
+                    className="foot-link-btn"
+                    onClick={() => handleSelectTargetFromSyllabus(9, 'Mathematics')}
+                  >
+                    Class 9 CBSE Maths Test
+                  </button>
                 </li>
                 <li>
-                  <a href="#syllabusSection">9th &amp; 10th Chapter Blueprint</a>
+                  <button
+                    type="button"
+                    className="foot-link-btn"
+                    onClick={() => handleSelectTargetFromSyllabus(9, 'Science')}
+                  >
+                    Class 9 CBSE Science Test
+                  </button>
                 </li>
               </ul>
             </div>
 
             <div className="foot-col">
-              <h3 className="foot-heading">Coaching Programs</h3>
+              <h3 className="foot-heading">Offline Batches</h3>
               <ul className="foot-links">
                 <li>
-                  <a href="#startTestCard">Class 9 Maths &amp; Science</a>
+                  <a href="#startTestCard">Class 9 CBSE Maths &amp; Science</a>
                 </li>
                 <li>
-                  <a href="#startTestCard">Class 10 CBSE Board Target</a>
+                  <a href="#startTestCard">Class 10 CBSE Board Batch</a>
                 </li>
                 <li>
-                  <a href="#visitSection">Class 11 &amp; 12 JEE / NEET</a>
+                  <a href="#visitSection">Class 11 &amp; 12 Boards / JEE / NEET</a>
                 </li>
                 <li>
-                  <a href="#reviewsSection">Student &amp; Parent Reviews</a>
+                  <a href="#reviewsSection">Parent &amp; Student Reviews</a>
                 </li>
               </ul>
             </div>
@@ -488,7 +612,7 @@ export function DishaApp() {
                   Call Center
                 </a>
                 <a
-                  href="https://wa.me/919779103449?text=Hi%20Disha%20Learning%2C%20I%20would%20like%20to%20know%20more%20about%20Class%209%2F10%20batches."
+                  href="https://wa.me/919779103449?text=Hi%20Disha%20Learning%2C%20we%20are%20from%20Chandigarh%2FTricity%20and%20would%20like%20to%20know%20about%20your%20small-batch%20CBSE%20offline%20classes."
                   target="_blank"
                   rel="noopener noreferrer"
                   className="foot-cta-btn amber"

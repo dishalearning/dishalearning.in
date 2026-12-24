@@ -1,13 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { getChaptersFor, normalizeIndianPhone } from '@/lib/api';
-import type { GradeLevel, SubjectSelection } from '@/lib/types';
+import { fetchChaptersFor, normalizeIndianPhone } from '@/lib/api';
+import type { ChapterMeta, GradeLevel, SubjectSelection } from '@/lib/types';
 
 interface LeadFormCardProps {
   grade: GradeLevel;
   subject: SubjectSelection;
+  initialName?: string;
+  initialPhone?: string;
   onGradeChange: (g: GradeLevel) => void;
   onSubjectChange: (s: SubjectSelection) => void;
   onSubmit: (data: {
@@ -23,17 +25,54 @@ interface LeadFormCardProps {
 export function LeadFormCard({
   grade,
   subject,
+  initialName = '',
+  initialPhone = '',
   onGradeChange,
   onSubjectChange,
   onSubmit,
   busy,
 }: LeadFormCardProps) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(initialName);
+  const [phone, setPhone] = useState(initialPhone);
   const [selectedChapters, setSelectedChapters] = useState<number[]>([]);
+  const [availableChapters, setAvailableChapters] = useState<ChapterMeta[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(true);
+  const [chaptersError, setChaptersError] = useState('');
   const [error, setError] = useState('');
 
-  const availableChapters = useMemo(() => getChaptersFor(grade, subject), [grade, subject]);
+  useEffect(() => {
+    if (initialName && !name) setName(initialName);
+  }, [initialName]);
+
+  useEffect(() => {
+    if (initialPhone && !phone) setPhone(initialPhone);
+  }, [initialPhone]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setChaptersLoading(true);
+    setChaptersError('');
+
+    fetchChaptersFor(grade, subject)
+      .then((list) => {
+        if (!cancelled) setAvailableChapters(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setAvailableChapters([]);
+          setChaptersError(
+            err instanceof Error ? err.message : 'Failed to load chapters.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setChaptersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [grade, subject]);
 
   const handleGradeSwitch = (nextGrade: GradeLevel) => {
     onGradeChange(nextGrade);
@@ -67,13 +106,26 @@ export function LeadFormCard({
       return;
     }
 
+    const chaptersToUse =
+      selectedChapters.length > 0
+        ? selectedChapters
+        : availableChapters.map((ch) => ch.id);
+
+    if (chaptersToUse.length === 0) {
+      setError(
+        chaptersError ||
+          `No chapters available for Class ${grade} ${subject} yet.`
+      );
+      return;
+    }
+
     try {
       await onSubmit({
         name: trimmedName,
         mobileNumber: cleanedPhone,
         grade,
         subject,
-        chapters: selectedChapters,
+        chapters: chaptersToUse,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start test right now.');
@@ -89,11 +141,11 @@ export function LeadFormCard({
       <div className="lead-card-stripe" aria-hidden="true" />
       <div className="pad">
         <div className="lead-card-head">
-          <h2 className="lead-card-title">Unlock Your Free AI Test</h2>
-          <span className="panel-badge badge-amber">FREE · 8 Mins</span>
+          <h2 className="lead-card-title">Start the Free Chapter Checkup</h2>
+          <span className="panel-badge badge-amber">FREE · MCQs</span>
         </div>
         <p className="lead-card-sub">
-          Get an instant chapter-by-chapter Board Readiness Score &amp; weak topic fix plan.
+          Enter student name &amp; parent/student phone to get a custom CBSE Maths &amp; Science report.
         </p>
 
         <form className="col" onSubmit={handleSubmit} noValidate>
@@ -112,7 +164,7 @@ export function LeadFormCard({
           </label>
 
           <label className="field" htmlFor="studentPhoneInput">
-            WhatsApp / Mobile Number *
+            Parent / Student Phone (for Report) *
             <div className="phone-input-wrap">
               <span className="phone-prefix" aria-hidden="true">
                 +91
@@ -124,7 +176,7 @@ export function LeadFormCard({
                 autoComplete="tel-national"
                 maxLength={12}
                 required
-                placeholder="10-digit mobile for report"
+                placeholder="10-digit WhatsApp / mobile"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
               />
@@ -132,7 +184,7 @@ export function LeadFormCard({
           </label>
 
           <div className="field">
-            <span>Select Your Class *</span>
+            <span>Select Class *</span>
             <div className="seg-group" role="radiogroup" aria-label="Select Class">
               <button
                 type="button"
@@ -141,7 +193,7 @@ export function LeadFormCard({
                 aria-checked={grade === 9}
                 onClick={() => handleGradeSwitch(9)}
               >
-                Class 9 Foundation
+                Class 9
               </button>
               <button
                 type="button"
@@ -150,15 +202,15 @@ export function LeadFormCard({
                 aria-checked={grade === 10}
                 onClick={() => handleGradeSwitch(10)}
               >
-                Class 10 Boards
+                Class 10
               </button>
             </div>
           </div>
 
           <div className="field">
-            <span>Subjects to Diagnose *</span>
-            <div className="seg-group seg-group-3" role="radiogroup" aria-label="Select Subject">
-              {(['Mathematics', 'Science', 'Both'] as const).map((sub) => (
+            <span>Subject to Check *</span>
+            <div className="seg-group" role="radiogroup" aria-label="Select Subject">
+              {(['Mathematics', 'Science'] as const).map((sub) => (
                 <button
                   key={sub}
                   type="button"
@@ -167,7 +219,7 @@ export function LeadFormCard({
                   aria-checked={subject === sub}
                   onClick={() => handleSubjectSwitch(sub)}
                 >
-                  {sub === 'Mathematics' ? 'Maths' : sub}
+                  {sub === 'Mathematics' ? 'Maths' : 'Science'}
                 </button>
               ))}
             </div>
@@ -183,16 +235,26 @@ export function LeadFormCard({
               </span>
             </summary>
             <div className="chapter-chip-list">
-              {availableChapters.map((ch) => (
-                <label key={ch.id} className="chapter-chip">
-                  <input
-                    type="checkbox"
-                    checked={selectedChapters.includes(ch.id)}
-                    onChange={() => toggleChapter(ch.id)}
-                  />
-                  <span>{ch.name}</span>
-                </label>
-              ))}
+              {chaptersLoading ? (
+                <span className="count-label">Loading chapters…</span>
+              ) : chaptersError ? (
+                <span className="alert-error">{chaptersError}</span>
+              ) : availableChapters.length === 0 ? (
+                <span className="count-label">
+                  No chapters available for Class {grade} {subject} yet.
+                </span>
+              ) : (
+                availableChapters.map((ch) => (
+                  <label key={ch.id} className="chapter-chip">
+                    <input
+                      type="checkbox"
+                      checked={selectedChapters.includes(ch.id)}
+                      onChange={() => toggleChapter(ch.id)}
+                    />
+                    <span>{ch.name}</span>
+                  </label>
+                ))
+              )}
             </div>
           </details>
 
@@ -203,12 +265,12 @@ export function LeadFormCard({
           )}
 
           <button type="submit" className="btn primary btn-lg" disabled={busy}>
-            <span>{busy ? 'Generating Your Custom Test…' : 'Start My Free AI Test Now'}</span>
+            <span>{busy ? 'Preparing Your Test…' : 'Start Free Test'}</span>
             <ArrowRight size={18} aria-hidden="true" />
           </button>
 
           <p className="lead-reassure">
-            MCQs + Speak-Your-Answer Long Questions · Zero spam guarantee
+            Quick tap-only CBSE MCQs · Zero spam, only helpful study guidance
           </p>
         </form>
       </div>

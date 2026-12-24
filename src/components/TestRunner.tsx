@@ -3,15 +3,18 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
 import type { GeneratedTestResponse, StudentAnswerPayload } from '@/lib/types';
+import { RichContent } from './RichContent';
 import { SpeechLongAnswer } from './SpeechLongAnswer';
 
 interface TestRunnerProps {
   loading: boolean;
+  error?: string;
   otpStep: { required: boolean; phone: string };
   test: GeneratedTestResponse | null;
   answers: Record<string, StudentAnswerPayload>;
   onVerifyOtp: (otp: number) => Promise<void>;
   onCancelOtp: () => void;
+  onRetry?: () => void;
   onUpdateAnswer: (questionId: string, answer: StudentAnswerPayload) => void;
   onFinishTest: () => void;
   onExitTest: () => void;
@@ -21,11 +24,13 @@ const LETTERS = ['A', 'B', 'C', 'D'];
 
 export function TestRunner({
   loading,
+  error,
   otpStep,
   test,
   answers,
   onVerifyOtp,
   onCancelOtp,
+  onRetry,
   onUpdateAnswer,
   onFinishTest,
   onExitTest,
@@ -56,7 +61,7 @@ export function TestRunner({
             <div>
               <h2 className="loading-heading">Creating your custom AI diagnostic test…</h2>
               <p className="loading-sub">
-                Selecting high-weightage Board MCQs and speech-first long questions.
+                Selecting high-weightage CBSE Board MCQs across your chosen chapters.
               </p>
             </div>
           </div>
@@ -79,7 +84,7 @@ export function TestRunner({
       setOtpError('');
       const numeric = Number(otpInput.trim());
       if (!/^\d{4,6}$/.test(otpInput.trim())) {
-        setOtpError('Enter the 4-digit OTP sent to your mobile.');
+        setOtpError('Enter the 6-digit OTP sent to your mobile.');
         return;
       }
       setOtpBusy(true);
@@ -101,13 +106,13 @@ export function TestRunner({
           </p>
           <form className="col" onSubmit={handleOtpSubmit} noValidate>
             <label className="field" htmlFor="otpCodeInput">
-              4-Digit OTP
+              6-Digit OTP
               <input
                 id="otpCodeInput"
                 type="text"
                 inputMode="numeric"
                 maxLength={6}
-                placeholder="e.g., 1234"
+                placeholder="e.g., 123456"
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
               />
@@ -126,6 +131,29 @@ export function TestRunner({
               </button>
             </div>
           </form>
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="test-wrap" aria-label="Unable to Load Test">
+        <div className="panel pad col">
+          <h2 className="panel-heading">Unable to start test</h2>
+          <div className="alert-error" role="alert">
+            {error}
+          </div>
+          <div className="actions">
+            {onRetry && (
+              <button type="button" className="btn primary" onClick={onRetry}>
+                Try Again
+              </button>
+            )}
+            <button type="button" className="btn" onClick={onExitTest}>
+              Back to Setup
+            </button>
+          </div>
         </div>
       </section>
     );
@@ -201,7 +229,7 @@ export function TestRunner({
           </span>
         </div>
 
-        <h2 className="q-prompt">{q.prompt}</h2>
+        <RichContent content={q.prompt} className="q-prompt" />
 
         {q.type === 'mcq' && q.options ? (
           <div className="mcq-options" role="radiogroup" aria-label="Multiple choice options">
@@ -224,7 +252,7 @@ export function TestRunner({
                   }
                 >
                   <span className="mcq-letter">{LETTERS[idx]}</span>
-                  <span>{opt}</span>
+                  <RichContent content={opt} inline />
                 </button>
               );
             })}
