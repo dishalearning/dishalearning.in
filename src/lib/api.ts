@@ -33,11 +33,13 @@ import type {
  * Set `NEXT_PUBLIC_USE_MOCK=true` to fall back to local mock data.
  */
 export const API_CONFIG = {
-  baseUrl: process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000',
+  baseUrl: (
+    process.env.NEXT_PUBLIC_API_BASE_URL ||
+    'https://quiz-engine-jzc2.onrender.com'
+  ).replace(/\/+$/, ''),
   useMock: process.env.NEXT_PUBLIC_USE_MOCK === 'true',
   requireOtp: true,
   endpoints: {
-    health: '/health',
     createUser: '/users/create',
     sendOtp: '/users/sendOtp',
     login: '/users/login',
@@ -404,13 +406,6 @@ function buildQueryString(params: Record<string, string | number | undefined>): 
   }
   const qs = sp.toString();
   return qs ? `?${qs}` : '';
-}
-
-export async function checkHealth(): Promise<{ status: string }> {
-  if (!API_CONFIG.useMock) {
-    return apiRequest<{ status: string }>(API_CONFIG.endpoints.health);
-  }
-  return { status: 'ok' };
 }
 
 export async function getCurrentUserProfile(): Promise<UserProfile> {
