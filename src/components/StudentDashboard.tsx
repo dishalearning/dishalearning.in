@@ -252,9 +252,6 @@ export function StudentDashboard({
       <div className="panel pad col">
         <div className="history-head">
           <div>
-            <span className="panel-badge">
-              {user.lead ? `Class ${user.lead.grade} · +91 ${user.lead.mobile_number}` : 'Student'}
-            </span>
             <h1 className="report-title">
               {user.lead ? `${user.lead.name}’s Test Runs` : 'My Test Runs'}
             </h1>
